@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pegboard Lights
+GenericName=Desk dock lighting
+Comment=Control the Nanoleaf Pegboard Desk Dock
+Exec=pegboard-lights
+Icon=pegboard-lights
+Terminal=false
+Categories=Utility;Settings;HardwareSettings;
+Keywords=nanoleaf;pegboard;rgb;lights;led;
+StartupWMClass=pegboard-lights

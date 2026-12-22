@@ -1,0 +1,43 @@
+# Maintainer: Henri Muldre <contact at henrimuldre dot eu>
+pkgname=pegboard-lights
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Unofficial Nanoleaf Pegboard Desk Dock controller with custom lighting scenes"
+arch=('x86_64' 'aarch64')
+url="https://github.com/henrimuldre/pegboard-lights"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libglvnd' 'libxkbcommon' 'hicolor-icon-theme')
+optdepends=('wayland: Wayland sessions'
+            'libx11: X11 sessions'
+            'libxcursor: X11 sessions'
+            'libxi: X11 sessions'
+            'libxrandr: X11 sessions')
+makedepends=('cargo' 'make')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+# Run `updpkgsums` after tagging a release to fill this in.
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  # The udev rule goes to /usr/lib/udev/rules.d; pacman's udev hook reloads it.
+  make install DESTDIR="$pkgdir" PREFIX=/usr
+}

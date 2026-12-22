@@ -1,0 +1,65 @@
+[package]
+name = "pegboard-lights"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Unofficial Nanoleaf Pegboard Desk Dock controller with custom lighting scenes"
+authors = ["Henri Muldre <contact@henrimuldre.eu>"]
+license = "MIT"
+repository = "https://github.com/henrimuldre/pegboard-lights"
+readme = "README.md"
+keywords = ["nanoleaf", "pegboard", "rgb", "led", "hidraw"]
+categories = ["hardware-support", "gui"]
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "links", "wayland", "x11"] }
+ksni = { version = "0.3.9", features = ["blocking"] }
+libc = "0.2.192"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[profile.release]
+opt-level = 3
+strip = true
+
+# --- Linux packages (built by .github/workflows/release.yml) ---------------------
+# Runtime libraries (EGL, xkbcommon and Wayland/X11) are loaded when the window opens, so they are listed by hand instead of detected.
+
+[package.metadata.deb]
+maintainer = "Henri Muldre <contact@henrimuldre.eu>"
+copyright = "2026, Henri Muldre"
+section = "utils"
+priority = "optional"
+depends = "libc6 (>= 2.31), libegl1, libxkbcommon0"
+recommends = "libwayland-client0, libwayland-egl1, libx11-6, libxcursor1, libxi6, libxrandr2"
+extended-description = """\
+Scenes, fixed colours, brightness and an on/off toggle for the Nanoleaf Pegboard \
+Desk Dock, with a tray icon and a small background service that keeps animations \
+running. Installs a udev rule so the logged-in user can open the dock."""
+maintainer-scripts = "packaging/debian/"
+assets = [
+    ["target/release/pegboard-lights", "usr/bin/", "755"],
+    ["packaging/pegboard-lights.desktop", "usr/share/applications/", "644"],
+    ["assets/pegboard-lights.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["packaging/70-nanoleaf-pegboard.rules", "usr/lib/udev/rules.d/", "644"],
+    ["README.md", "usr/share/doc/pegboard-lights/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Unofficial Nanoleaf Pegboard Desk Dock controller with custom lighting scenes"
+auto-req = "no"
+post_install_script = "udevadm control --reload >/dev/null 2>&1 && udevadm trigger --subsystem-match=hidraw >/dev/null 2>&1 || :"
+post_uninstall_script = "udevadm control --reload >/dev/null 2>&1 || :"
+assets = [
+    { source = "target/release/pegboard-lights", dest = "/usr/bin/pegboard-lights", mode = "755" },
+    { source = "packaging/pegboard-lights.desktop", dest = "/usr/share/applications/pegboard-lights.desktop", mode = "644" },
+    { source = "assets/pegboard-lights.svg", dest = "/usr/share/icons/hicolor/scalable/apps/pegboard-lights.svg", mode = "644" },
+    { source = "packaging/70-nanoleaf-pegboard.rules", dest = "/usr/lib/udev/rules.d/70-nanoleaf-pegboard.rules", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/pegboard-lights/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/pegboard-lights/LICENSE", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+glibc = ">= 2.31"
+"libEGL.so.1()(64bit)" = "*"
+"libxkbcommon.so.0()(64bit)" = "*"

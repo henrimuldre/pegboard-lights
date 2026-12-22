@@ -1,0 +1,24 @@
+pkgbase = pegboard-lights
+	pkgdesc = Unofficial Nanoleaf Pegboard Desk Dock controller with custom lighting scenes
+	pkgver = 1.0.0
+	pkgrel = 1
+	url = https://github.com/henrimuldre/pegboard-lights
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = cargo
+	makedepends = make
+	depends = gcc-libs
+	depends = glibc
+	depends = libglvnd
+	depends = libxkbcommon
+	depends = hicolor-icon-theme
+	optdepends = wayland: Wayland sessions
+	optdepends = libx11: X11 sessions
+	optdepends = libxcursor: X11 sessions
+	optdepends = libxi: X11 sessions
+	optdepends = libxrandr: X11 sessions
+	source = pegboard-lights-1.0.0.tar.gz::https://github.com/henrimuldre/pegboard-lights/archive/refs/tags/v1.0.0.tar.gz
+	sha256sums = SKIP
+
+pkgname = pegboard-lights

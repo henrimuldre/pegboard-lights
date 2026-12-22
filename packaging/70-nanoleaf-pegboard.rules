@@ -1,0 +1,3 @@
+# Nanoleaf Pegboard Desk Dock: let the logged-in user open its hidraw device.
+# Must sort before 73-seat-late.rules, which applies the uaccess tag.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="37fa", ATTRS{idProduct}=="8201", TAG+="uaccess"

@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  # Oldest glibc the binaries need: Debian 11, Ubuntu 20.04, RHEL 9 and newer.
+  GLIBC: "2.31"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Optional: an ASCII-armored GPG private key without a passphrase, made just for this.
+      # Fedora RPM 6 refuses unsigned packages unless installed with --nogpgcheck.
+      RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Install build tools
+        run: |
+          pip install ziglang
+          cargo install --locked cargo-zigbuild cargo-deb cargo-generate-rpm
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME but Cargo.toml says $version"; exit 1; }
+      - name: Build
+        run: cargo zigbuild --release --locked --target ${{ matrix.target }}.${GLIBC}
+      - name: Package
+        run: |
+          mkdir -p dist
+          cargo deb --no-build --no-strip --target ${{ matrix.target }} --output dist/
+          if [ -n "$RPM_SIGNING_KEY" ]; then
+            printf '%s\n' "$RPM_SIGNING_KEY" > "$RUNNER_TEMP/rpm-key.asc"
+            sign=(--signing-key "$RUNNER_TEMP/rpm-key.asc")
+            if [ "${{ matrix.target }}" = x86_64-unknown-linux-gnu ]; then  # publish the key once
+              gpg --batch --import "$RUNNER_TEMP/rpm-key.asc"
+              gpg --armor --export > dist/RPM-GPG-KEY-pegboard-lights
+            fi
+          fi
+          cargo generate-rpm --target ${{ matrix.target }} "${sign[@]}" --output dist/
+          rm -f "$RUNNER_TEMP/rpm-key.asc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.target }}
+          path: dist/*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - run: cd dist && sha256sum * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
