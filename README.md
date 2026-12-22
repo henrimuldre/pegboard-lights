@@ -23,14 +23,6 @@ sudo zypper install ./pegboard-lights-*.rpm
 sudo apt install ./pegboard-lights_*.deb
 ```
 
-### Arch Linux
-
-Available in the AUR:
-
-```bash
-yay -S pegboard-lights
-```
-
 ### From source
 
 Requires Rust 1.95 or newer ([rustup](https://rustup.rs) if your distribution's version is older).
