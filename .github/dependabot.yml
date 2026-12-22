@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      # eframe updates often change its API, so they get their own pull request.
+      eframe:
+        patterns: ["eframe"]
+      rust-dependencies:
+        patterns: ["*"]
+        exclude-patterns: ["eframe"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]
