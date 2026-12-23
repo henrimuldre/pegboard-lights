@@ -2,6 +2,8 @@
 
 An unofficial Linux app for controlling the Nanoleaf Pegboard Desk Dock, with animated scenes, custom colours, brightness controls and system tray integration.
 
+![Pegboard Lights window](assets/screenshot.png)
+
 Not affiliated with Nanoleaf.
 
 ## Installation
