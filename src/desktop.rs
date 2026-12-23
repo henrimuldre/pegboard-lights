@@ -1,6 +1,5 @@
-//! Desktop integration: app menu entry, icon, autostart and starting our own processes.
+//! Desktop integration for autostart, application icons and process management.
 
-use crate::config::home;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -8,7 +7,6 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub const APP_ID: &str = "pegboard-lights";
-pub const ICON_SVG: &str = include_str!("../assets/pegboard-lights.svg");
 
 fn exe() -> String {
     std::env::current_exe()
@@ -16,18 +14,12 @@ fn exe() -> String {
         .unwrap_or_else(|_| APP_ID.to_string())
 }
 
-fn data_home() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| home().join(".local/share"))
-}
-
 fn autostart_file() -> PathBuf {
     crate::config::config_dir().parent().map(|p| p.join("autostart")).unwrap_or_default().join(format!("{APP_ID}.desktop"))
 }
 
-/// Start another copy of this program, detached from our process group (the window starts the service and the tray starts the window).
+/// Starts a new instance in a separate process group.
+/// The window starts the service this way and the tray opens the window.
 pub fn spawn_self(args: &[&str]) -> io::Result<()> {
     Command::new(exe())
         .args(args)
@@ -37,9 +29,27 @@ pub fn spawn_self(args: &[&str]) -> io::Result<()> {
         .process_group(0)
         .spawn()
         .map(|mut child| {
-            // Collect its exit status when it ends, so no zombie is left behind.
+            // Wait for the child in a background thread so it doesn't become a zombie.
             std::thread::spawn(move || child.wait());
         })
+}
+
+/// Extracts the quoted executable path from the autostart entry's Exec line.
+fn autostart_program(entry: &str) -> Option<PathBuf> {
+    let exec = entry.lines().find_map(|l| l.strip_prefix("Exec="))?;
+    let path = exec.strip_prefix('"')?.split('"').next()?;
+    Some(PathBuf::from(path))
+}
+
+/// Updates the autostart entry if the original executable is missing, for example after switching from a source build to a package.
+pub fn repair_autostart() -> io::Result<()> {
+    let Ok(entry) = fs::read_to_string(autostart_file()) else {
+        return Ok(());
+    };
+    match autostart_program(&entry) {
+        Some(program) if !program.exists() => set_autostart(true),
+        _ => Ok(()),
+    }
 }
 
 pub fn set_autostart(enabled: bool) -> io::Result<()> {
@@ -62,29 +72,7 @@ pub fn set_autostart(enabled: bool) -> io::Result<()> {
     )
 }
 
-/// Install the app menu entry and icon for the current executable.
-pub fn install() -> io::Result<()> {
-    let data = data_home();
-    let icon_dir = data.join("icons/hicolor/scalable/apps");
-    fs::create_dir_all(&icon_dir)?;
-    fs::write(icon_dir.join(format!("{APP_ID}.svg")), ICON_SVG)?;
-    let apps = data.join("applications");
-    fs::create_dir_all(&apps)?;
-    fs::write(
-        apps.join(format!("{APP_ID}.desktop")),
-        format!(
-            "[Desktop Entry]\nType=Application\nName=Pegboard Lights\n\
-             GenericName=Desk dock lighting\nComment=Control the Nanoleaf Pegboard Desk Dock\n\
-             Exec=\"{}\"\nIcon={APP_ID}\nTerminal=false\nCategories=Utility;Settings;HardwareSettings;\n\
-             Keywords=nanoleaf;pegboard;rgb;lights;led;\nStartupWMClass={APP_ID}\n",
-            exe()
-        ),
-    )?;
-    println!("Installed app menu entry and icon under {}", data.display());
-    Ok(())
-}
-
-/// The tray/window icon as RGBA pixels: a green rounded tile with pegboard holes.
+/// Renders the tray and window icon as RGBA pixels.
 pub fn icon_rgba(size: u32) -> Vec<u8> {
     let s = size as f32;
     let r = s * 0.22;
@@ -92,7 +80,7 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
     for y in 0..size {
         for x in 0..size {
             let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            // rounded square coverage
+            // Use the distance from the rounded edge to smooth the corners.
             let dx = (r - fx).max(fx - (s - r)).max(0.0);
             let dy = (r - fy).max(fy - (s - r)).max(0.0);
             let outside = (dx * dx + dy * dy).sqrt() - r;
@@ -100,7 +88,7 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
             if alpha <= 0.0 {
                 continue;
             }
-            // 3 x 3 grid of dark holes
+            // Shade a 3 x 3 grid of holes on the green tile.
             let cell = s / 4.0;
             let hx = ((fx / cell).round() * cell - fx).abs();
             let hy = ((fy / cell).round() * cell - fy).abs();
@@ -116,4 +104,17 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
         }
     }
     px
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_program_from_a_login_entry() {
+        let entry = "[Desktop Entry]\nType=Application\nExec=\"/home/u/.local/bin/pegboard-lights\" --service\nIcon=x\n";
+        assert_eq!(autostart_program(entry), Some(PathBuf::from("/home/u/.local/bin/pegboard-lights")));
+        assert_eq!(autostart_program("[Desktop Entry]\nExec=pegboard-lights --service\n"), None);
+        assert_eq!(autostart_program("[Desktop Entry]\n"), None);
+    }
 }

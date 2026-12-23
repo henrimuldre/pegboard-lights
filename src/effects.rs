@@ -1,12 +1,14 @@
-//! Animated effects.
-//! Time is measured in *cycles*: the service advances the cycle counter by `dt / period`, so changing the speed never makes the animation jump.
+//! Lighting effects.
+//!
+//! The service advances the animation by 'dt / period' cycles per frame.
+//! Changing the speed preserves the current phase.
 
 use crate::color::{Rgb, lerp};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Effect {
-    /// The whole palette around the dock, rotating once per cycle.
+    /// The palette rotates around the dock once per cycle.
     #[default]
     Wheel,
     /// Colours wash along the dock one after another.
@@ -15,9 +17,9 @@ pub enum Effect {
     Fade,
     /// Each LED drifts between random palette colours.
     Random,
-    /// First colour as a base, with LEDs lighting up in the other colours.
+    /// Individual LEDs fade from the first palette color to another and back.
     Highlight,
-    /// The palette as fixed stripes, no motion.
+    /// The palette forms fixed stripes.
     Static,
 }
 
@@ -58,7 +60,7 @@ pub struct Animator {
     last_cycle: f64,
 }
 
-/// Sample a palette laid out as a closed loop; `pos` wraps at 1.0.
+/// Interpolates between adjacent palette colors, wrapping pos at 1.0
 fn sample_loop(palette: &[Rgb], pos: f64) -> Rgb {
     let k = palette.len();
     let p = pos.rem_euclid(1.0) * k as f64;
@@ -73,7 +75,7 @@ fn smooth(t: f64) -> f32 {
 
 impl Animator {
     pub fn new(seed: u64) -> Self {
-        // xorshift must never be seeded with 0.
+        // xorshift must never be seeded with 0
         let rng = (seed ^ 0x9E37_79B9_7F4A_7C15).max(1);
         Animator { rng, leds: Vec::new(), key: None, last_cycle: 0.0 }
     }
@@ -90,7 +92,7 @@ impl Animator {
         palette[(self.next() * palette.len() as f64) as usize % palette.len()]
     }
 
-    /// Next target for Random / Highlight when an LED finishes a transition.
+    /// Selects the next color and transition duration for Random or Highlight
     fn retarget(&mut self, led: usize, palette: &[Rgb], effect: Effect, cycle: f64) {
         let hold = 1.0 / palette.len() as f64;
         let current = self.leds[led].to;

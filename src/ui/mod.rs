@@ -1,5 +1,6 @@
-//! The window. It holds no state of its own beyond what is on screen:
-//! everything lives in the service and every reply from the service carries the full state.
+//! Application window and local editing state.
+//!
+//! The service owns the configuration and returns the full state with each successful reply. The window caches the latest snapshot.
 
 mod theme;
 mod widgets;
@@ -71,7 +72,9 @@ struct App {
     preview_scene: Option<u32>,
     last_frame: Instant,
     hs: Option<(f32, f32)>,
-    /// Set when another launch (tray click or app menu) asks this window to come forward.
+    /// Palette index and picker state for the selected scene color.
+    picker: Option<(usize, widgets::PickerState)>,
+    /// Set when a second launch requests focus for this window.
     raise: Arc<AtomicBool>,
 }
 
@@ -89,12 +92,12 @@ fn connect_or_start() -> Option<Client> {
     None
 }
 
-/// Where an open window listens, so a second launch raises it instead of opening another.
+/// Returns the socket path used by subsequent launches to raise this window.
 fn window_socket_path() -> PathBuf {
     crate::ipc::socket_path().with_file_name("pegboard-lights-window.sock")
 }
 
-/// Ask an already open window to come forward. True if there was one.
+/// Returns true if the focus request was sent to an existing window.
 fn raise_existing(path: &PathBuf) -> bool {
     match UnixStream::connect(path) {
         Ok(mut s) => s.write_all(b"raise\n").is_ok(),
@@ -118,7 +121,7 @@ pub fn run() -> i32 {
     if raise_existing(&sock) {
         return 0;
     }
-    let _ = std::fs::remove_file(&sock); // left over from a window that crashed
+    let _ = std::fs::remove_file(&sock); // A crash can leave a stale socket.
     let listener = UnixListener::bind(&sock).ok();
     let code = open_window(listener);
     let _ = std::fs::remove_file(&sock);
@@ -178,6 +181,7 @@ impl App {
             preview_scene: None,
             last_frame: Instant::now(),
             hs: None,
+            picker: None,
             raise: Arc::new(AtomicBool::new(false)),
         };
         app.call(Request::GetState);
@@ -186,7 +190,7 @@ impl App {
 
     fn call(&mut self, req: Request) {
         if self.client.is_none() {
-            // Reconnect only: never restart a service the user just quit.
+            // The user may have stopped the service deliberately. Only try to reconnect.
             self.client = Client::connect().ok();
         }
         let Some(client) = self.client.as_mut() else {
@@ -210,7 +214,7 @@ impl App {
         self.last_poll = Instant::now();
     }
 
-    /// For sliders and the colour picker: send at most ~20 updates a second.
+    /// Coalesces slider and color picker updates, sending at most one every 50 ms unless a flush is forced.
     fn send_throttled(&mut self, req: Request) {
         self.pending = Some(req);
         self.flush(false);
@@ -239,8 +243,6 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------- header
-
     fn header(&mut self, ui: &mut egui::Ui, state: &State) {
         let c = &state.config;
         let (tile_colors, lit): (Vec<Rgb>, bool) = match c.mode {
@@ -268,7 +270,7 @@ impl App {
             ui.add_space(14.0);
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    // Leave room for the gear button. Shorten the title with "…" if needed.
+                    // Reserve space for the settings button before truncating the title.
                     let title_w = (ui.available_width() - 56.0).max(0.0);
                     ui.allocate_ui_with_layout(vec2(title_w, 44.0), Layout::left_to_right(Align::Center), |ui| {
                         ui.add(egui::Label::new(RichText::new("Pegboard Desk Dock Lights").size(26.0).strong()).truncate());
@@ -306,8 +308,6 @@ impl App {
         });
     }
 
-    // ------------------------------------------------------------- tabs
-
     fn tabs(&mut self, ui: &mut egui::Ui) {
         let w = ui.available_width() / 3.0;
         let top = ui.cursor().top();
@@ -333,8 +333,6 @@ impl App {
         ui.add_space(12.0);
     }
 
-    // ------------------------------------------------------------- scenes
-
     fn scene_grid(&mut self, ui: &mut egui::Ui, state: &State, favourites_only: bool) {
         let scenes: Vec<Scene> =
             state.config.scenes.iter().filter(|s| !favourites_only || s.favourite).cloned().collect();
@@ -342,7 +340,7 @@ impl App {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("No favourites yet").size(17.0));
-                // "Tap the heart-icon on a scene to add it here.", centred, with the card's heart.
+                // Center the text and the scene card's heart icon as a single line.
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let (before, after) = ("Tap the", "on a scene to add it here.");
                 let width = |t: &str| ui.painter().layout_no_wrap(t.into(), font.clone(), MUTED).size().x;
@@ -444,8 +442,6 @@ impl App {
         self.scene_grid(ui, state, false);
     }
 
-    // ------------------------------------------------------------- basic
-
     fn basic_tab(&mut self, ui: &mut egui::Ui, state: &State) {
         let mut color = self.basic.unwrap_or(c32(state.config.basic_color));
         let active = state.config.power && matches!(state.config.mode, Mode::Color(_));
@@ -496,8 +492,6 @@ impl App {
             self.send_throttled(Request::SetColor(rgb));
         }
     }
-
-    // ------------------------------------------------------------- bottom bar
 
     fn effect_and_speed(ui: &mut egui::Ui, effect: &mut Effect, period: &mut f32, id: &str) -> (bool, egui::Response) {
         let mut changed = false;
@@ -565,8 +559,6 @@ impl App {
         }
     }
 
-    // ------------------------------------------------------------- dialogs
-
     fn modal_frame() -> Frame {
         Frame::new().fill(PANEL).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(24)).stroke(Stroke::new(1.0, BORDER))
     }
@@ -614,7 +606,7 @@ impl App {
             let n = scene.colors.len();
             let gap = ui.spacing().item_spacing.x;
             let cell = vec2((ui.available_width() - gap * (PER_ROW - 1) as f32) / PER_ROW as f32, 62.0);
-            let cells = n + usize::from(n < MAX_COLORS); // colours, then the add button
+            let cells = n + usize::from(n < MAX_COLORS); // Allow space for the Add button.
             let mut add = false;
             for row in 0..cells.div_ceil(PER_ROW) {
                 ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
@@ -626,11 +618,25 @@ impl App {
                                 return;
                             }
                             let c = &mut scene.colors[i];
-                            let mut col = c32(*c);
-                            ui.spacing_mut().interact_size = vec2(cell.x, 34.0);
-                            if ui.color_edit_button_srgba(&mut col).changed() {
-                                *c = [col.r(), col.g(), col.b()];
-                            }
+                            let (rect, swatch) = ui.allocate_exact_size(vec2(cell.x, 34.0), Sense::click());
+                            swatch.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Colour {}", i + 1))
+                            });
+                            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&swatch));
+                            let edge = if open || swatch.hovered() { TEXT } else { BORDER };
+                            ui.painter().rect(rect, CornerRadius::same(6), c32(*c), Stroke::new(1.0, edge), StrokeKind::Inside);
+                            let picker = &mut self.picker;
+                            egui::Popup::from_toggle_button_response(&swatch)
+                                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                .width(240.0)
+                                .show(|ui| {
+                                    ui.set_width(240.0);
+                                    if !matches!(picker, Some((j, st)) if *j == i && st.is_for(*c)) {
+                                        *picker = Some((i, widgets::PickerState::new(*c)));
+                                    }
+                                    let (_, st) = picker.as_mut().unwrap();
+                                    widgets::color_picker(ui, c, st, Id::unique(("scene-hex", i)));
+                                });
                             if n > 1 && ui.add_sized([cell.x, 22.0], egui::Button::new("Remove").small()).clicked() {
                                 remove = Some(i);
                             }
@@ -754,8 +760,7 @@ impl eframe::App for App {
             let ctx = ui.ctx();
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            // Wayland may refuse focus to a window that didn't ask first.
-            // Then this at least highlights it in the taskbar.
+            // Wayland compositors may deny focus requests. Request a taskbar highlight as a fallback.
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
         }
         self.flush(false);

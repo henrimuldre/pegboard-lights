@@ -1,4 +1,4 @@
-//! Small hand-painted widgets: toggle switch, palette strip, tile, heart, menu dots, sun, info icon.
+//! Custom controls and icons for the lighting window and scene editor.
 
 use super::theme::*;
 use crate::color::Rgb;
@@ -23,7 +23,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     resp.on_hover_text(if *on { "Turn the lights off" } else { "Turn the lights on" })
 }
 
-/// A rounded strip split into equal segments, one per colour.
+/// Draws a rounded strip with equal segments for each color.
 pub fn palette_strip(ui: &Ui, rect: Rect, colors: &[Rgb]) {
     let p = ui.painter();
     if colors.is_empty() {
@@ -46,7 +46,7 @@ pub fn palette_strip(ui: &Ui, rect: Rect, colors: &[Rgb]) {
     }
 }
 
-/// The header tile: a little pegboard whose holes glow with the current colours.
+/// Draws the header's pegboard tile using the current colors when lit.
 pub fn dock_tile(ui: &mut Ui, size: f32, colors: &[Rgb], lit: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let p = ui.painter();
@@ -98,7 +98,7 @@ pub fn heart_button(ui: &mut Ui, rect: Rect, id: egui::Id, filled: bool) -> Resp
     resp.on_hover_text(if filled { "Remove from favourites" } else { "Add to favourites" })
 }
 
-/// The same heart as on the scene cards, as a non-interactive icon inside text.
+/// Draws the scene card's heart as a non-interactive inline icon.
 pub fn heart_icon(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size * 2.0, size * 2.0), Sense::hover());
     ui.painter().extend(heart_shape(rect.center(), size, Color32::from_rgb(0x6A, 0x6B, 0x70)));
@@ -135,7 +135,6 @@ pub fn gear_button(ui: &mut Ui) -> Response {
     p.rect_filled(rect, CornerRadius::same(10), if resp.hovered() { BUTTON_HOVER } else { BUTTON });
     let c = rect.center();
     let stroke = Stroke::new(2.0, TEXT);
-    // eight teeth
     for i in 0..8 {
         let a = i as f32 * std::f32::consts::TAU / 8.0;
         let d = vec2(a.cos(), a.sin());
@@ -147,7 +146,7 @@ pub fn gear_button(ui: &mut Ui) -> Response {
     resp.on_hover_text("Settings")
 }
 
-/// A wide flat button like "Add scene  +".
+/// Draws a full-width button with a label on the left and a symbol on the right.
 pub fn bar_button(ui: &mut Ui, label: &str, right: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
     let p = ui.painter();
@@ -197,7 +196,7 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb {
     [r, g, b].map(|u| ((u + m) * 255.0).round() as u8)
 }
 
-/// Hue and saturation of a colour (value is ignored: the dock's brightness slider covers it).
+/// Returns hue and saturation. The brightness slider controls brightness separately.
 pub fn rgb_to_hs(c: Rgb) -> (f32, f32) {
     let [r, g, b] = c.map(|u| u as f32 / 255.0);
     let max = r.max(g).max(b);
@@ -216,7 +215,7 @@ pub fn rgb_to_hs(c: Rgb) -> (f32, f32) {
     (h / 6.0, d / max)
 }
 
-/// A field with hue left to right and saturation top (full colour) to bottom (white).
+/// Displays hue from left to right and saturation from full color at the top to white at the bottom.
 pub fn hue_sat_field(ui: &mut Ui, hs: &mut (f32, f32), height: f32) -> Response {
     let w = ui.available_width();
     let (rect, mut resp) = ui.allocate_exact_size(vec2(w, height), Sense::click_and_drag());
@@ -256,6 +255,106 @@ pub fn hue_sat_field(ui: &mut Ui, hs: &mut (f32, f32), height: f32) -> Response 
     resp
 }
 
+/// Converts RGB to HSV with each component in 0.0..=1.0
+pub fn rgb_to_hsv(c: Rgb) -> [f32; 3] {
+    let (h, s) = rgb_to_hs(c);
+    [h, s, *c.iter().max().unwrap() as f32 / 255.0]
+}
+
+/// Adjusts the HSV value from black to full brightness at the current hue and saturation.
+pub fn shade_slider(ui: &mut Ui, hsv: &mut [f32; 3]) -> Response {
+    let w = ui.available_width();
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click_and_drag());
+    let bar = rect.shrink2(vec2(11.0, 4.0));
+    if resp.is_pointer_button_down_on() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let v = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+            if v != hsv[2] {
+                hsv[2] = v;
+                resp.mark_changed();
+            }
+        }
+    }
+    let full = c32(hsv_to_rgb(hsv[0], hsv[1], 1.0));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(bar.left_top(), Color32::BLACK);
+    mesh.colored_vertex(bar.right_top(), full);
+    mesh.colored_vertex(bar.right_bottom(), full);
+    mesh.colored_vertex(bar.left_bottom(), Color32::BLACK);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    let p = ui.painter();
+    p.add(mesh);
+    p.rect_stroke(bar, CornerRadius::ZERO, Stroke::new(1.0, BORDER), egui::StrokeKind::Outside);
+    let knob = pos2(bar.left() + hsv[2] * bar.width(), bar.center().y);
+    p.circle_filled(knob, 9.0, c32(hsv_to_rgb(hsv[0], hsv[1], hsv[2])));
+    p.circle_stroke(knob, 9.0, Stroke::new(2.5, Color32::WHITE));
+    resp.on_hover_text("Shade")
+}
+
+/// State retained by color_picker between frames.
+/// Storing HSV separately preserves hue and saturation when the shade slider reaches black.
+pub struct PickerState {
+    hsv: [f32; 3],
+    hex: String,
+    /// Last RGB value used by the picker to detect external changes.
+    rgb: Rgb,
+}
+
+impl PickerState {
+    pub fn new(c: Rgb) -> Self {
+        PickerState { hsv: rgb_to_hsv(c), hex: crate::color::to_hex(c), rgb: c }
+    }
+
+    pub fn is_for(&self, c: Rgb) -> bool {
+        self.rgb == c
+    }
+}
+
+/// Edits a scene color using hue, saturation, shade or a hexadecimal value (#2B0051 or 2B0051).
+/// Returns true when an edit is applied.
+pub fn color_picker(ui: &mut Ui, color: &mut Rgb, st: &mut PickerState, hex_id: egui::Id) -> bool {
+    let mut changed = false;
+    let mut hs = (st.hsv[0], st.hsv[1]);
+    if hue_sat_field(ui, &mut hs, 150.0).changed() {
+        (st.hsv[0], st.hsv[1]) = hs;
+        changed = true;
+    }
+    ui.add_space(6.0);
+    changed |= shade_slider(ui, &mut st.hsv).changed();
+    if changed {
+        *color = hsv_to_rgb(st.hsv[0], st.hsv[1], st.hsv[2]);
+        st.hex = crate::color::to_hex(*color);
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label("Hex");
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut st.hex)
+                .id(hex_id)
+                .desired_width(90.0)
+                .char_limit(7)
+                .font(egui::TextStyle::Monospace),
+        );
+        if r.changed() {
+            if let Some(rgb) = crate::color::parse_hex(&st.hex) {
+                if rgb != *color {
+                    *color = rgb;
+                    st.hsv = rgb_to_hsv(rgb);
+                    changed = true;
+                }
+            }
+        }
+        if r.lost_focus() {
+            st.hex = crate::color::to_hex(*color);
+        }
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(5), c32(*color));
+    });
+    st.rgb = *color;
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,10 +368,28 @@ mod tests {
         let back = hsv_to_rgb(h, s, 1.0);
         assert!(back.iter().zip([0x3F, 0xFF, 0xB5]).all(|(a, b)| (*a as i32 - b as i32).abs() <= 1), "{back:?}");
     }
+
+    #[test]
+    fn rgb_to_hsv_keeps_dark_colours() {
+        for c in [[0x2B, 0x00, 0x51], [0x05, 0x05, 0xAF], [0, 0, 0], [0x80, 0x80, 0x80], [255, 255, 255]] {
+            let [h, s, v] = rgb_to_hsv(c);
+            let back = hsv_to_rgb(h, s, v);
+            assert!(back.iter().zip(c).all(|(a, b)| (*a as i32 - b as i32).abs() <= 1), "{c:?} -> {back:?}");
+        }
+        assert_eq!(rgb_to_hsv([0, 0, 0])[2], 0.0);
+        assert_eq!(rgb_to_hsv([0x2B, 0x00, 0x51])[2], 0x51 as f32 / 255.0);
+    }
+
+    #[test]
+    fn picker_state_tracks_its_colour() {
+        let st = PickerState::new([0x2B, 0x00, 0x51]);
+        assert_eq!(st.hex, "#2B0051");
+        assert!(st.is_for([0x2B, 0x00, 0x51]));
+        assert!(!st.is_for([0x2B, 0x00, 0x52]));
+    }
 }
 
-/// A small "i" in a circle. Hover shows `text` as a tooltip; a click (or tap) pins it
-/// open, for people who don't hover.
+/// Shows text on hover. Clicking or tapping the information icon pins the tooltip.
 pub fn info_icon(ui: &mut Ui, text: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));

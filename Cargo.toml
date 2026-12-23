@@ -1,6 +1,6 @@
 [package]
 name = "pegboard-lights"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.95"
 description = "Unofficial Nanoleaf Pegboard Desk Dock controller with custom lighting scenes"
@@ -23,7 +23,8 @@ opt-level = 3
 strip = true
 
 # --- Linux packages (built by .github/workflows/release.yml) ---------------------
-# Runtime libraries (EGL, xkbcommon and Wayland/X11) are loaded when the window opens, so they are listed by hand instead of detected.
+# List EGL, xkbcommon and Wayland/X11 libraries explicitly.
+# The window loads them at runtime, so automatic dependency detection can miss them.
 
 [package.metadata.deb]
 maintainer = "Henri Muldre <contact@henrimuldre.eu>"

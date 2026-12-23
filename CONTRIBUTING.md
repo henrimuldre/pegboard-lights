@@ -27,7 +27,7 @@ target/release/pegboard-lights             # window (starts the service if neede
 target/release/pegboard-lights --service   # background service only, errors go to the terminal
 ```
 
-To use the dock without root, install the udev rule once and replug the dock:
+For access without root privileges, install the udev rule and then disconnect and reconnect the dock.
 
 ```bash
 sudo cp packaging/70-nanoleaf-pegboard.rules /etc/udev/rules.d/
@@ -38,7 +38,6 @@ sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=hidraw
 
 - **Tests pass.** `cargo test --locked` must succeed. Add tests for new logic where it can be tested without the dock.
 - **Test on the dock.** Changes to device access, the protocol or the lighting engine need a test on a real Pegboard Desk Dock. Mention the firmware version shown in Settings.
-- **Keep the brightness limit.** Don't raise the default (400) or remove the limit. Frames above it can make the dock restart.
 - **Few dependencies.** Don't add a library without a good reason. Explain new ones in the pull request.
 - **Packaging stays in sync.** If you add a file that gets installed, add it to the `.deb` and `.rpm` asset lists in `Cargo.toml`, to `Makefile` (`install` and `uninstall`) and check `packaging/aur/PKGBUILD`.
 

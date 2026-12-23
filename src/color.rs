@@ -1,11 +1,11 @@
-//! Colour helpers: hex parsing, blending, the brightness limit and byte order.
+//! Hexadecimal color conversion, blending, brightness limits and channel order.
 
 use serde::{Deserialize, Serialize};
 
 pub type Rgb = [u8; 3];
 
-/// Byte order the dock expects inside a frame. This dock uses GRB, even though the
-/// official protocol document says RGB.
+/// Channel order within each LED's pixel data.
+/// The tested dock uses GRB, although the official protocol specifies RGB.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColorOrder {
     #[default]
@@ -31,8 +31,8 @@ pub fn lerp(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
 }
 
-/// Scale the frame down if its average R+G+B per LED exceeds `cap`.
-/// Too-bright frames make the dock hard-reset. `cap == 0` disables the limit.
+/// Scales the frame if the average R+G+B per LED exceeds 'cap'.
+/// Excessively bright frames can cause a hard reset. A cap of 0 disables the limit.
 pub fn limit_power(frame: &mut [Rgb], cap: u32) {
     if cap == 0 || frame.is_empty() {
         return;
@@ -48,8 +48,8 @@ pub fn limit_power(frame: &mut [Rgb], cap: u32) {
     }
 }
 
-/// Software brightness for streamed frames: the dock's own brightness setting only
-/// affects its built-in scenes, not colours sent from the PC.
+/// Applies brightness in software to frames sent by the host.
+/// The dock's brightness setting affects only its built-in scenes.
 pub fn scale_brightness(frame: &mut [Rgb], brightness: u8) {
     if brightness == 255 {
         return;
@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn grb_order_matches_hardware() {
-        // The article's working "solid red" frame was 0f ff 0f.
+        // The solid red frame in crescentrose's article uses 0f ff 0f per LED.
         assert_eq!(pack(&[[255, 15, 15]], ColorOrder::Grb), vec![15, 255, 15]);
         assert_eq!(pack(&[[1, 2, 3]], ColorOrder::Rgb), vec![1, 2, 3]);
     }

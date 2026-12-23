@@ -1,8 +1,8 @@
 //! Nanoleaf USB protocol (Pegboard Desk Dock, NL82K1).
 //!
-//! Every message is TLV: 1 byte type, 2 byte big-endian length, payload.
-//! Each request gets a reply of type `request | 0x80`, error byte first (0 = ok).
-//! Button presses arrive unsolicited as type 0x85.
+//! Each TLV message contains a one-byte type, a two-byte big-endian payload length and the payload.
+//! Replies have type 'request | 0x80' and start with a status byte (0 for success).
+//! Button events arrive unsolicited with type 0x85.
 
 pub const VENDOR_ID: u16 = 0x37FA;
 pub const PRODUCT_ID: u16 = 0x8201;
@@ -33,7 +33,7 @@ pub fn encode(msg_type: u8, payload: &[u8]) -> Vec<u8> {
     v
 }
 
-/// Split one input report into `(type, payload)` messages. Zero padding ends it.
+/// Decodes '(type, payload)' pairs up to the first zero padding byte or incomplete message.
 pub fn decode(report: &[u8]) -> Vec<(u8, Vec<u8>)> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -52,7 +52,7 @@ pub fn decode(report: &[u8]) -> Vec<(u8, Vec<u8>)> {
     out
 }
 
-/// 0x85 payload: `(button_id, gesture)` pairs. Gesture 0 means "none" and is skipped.
+/// Extracts '(button_id, gesture)' pairs from a 0x85 payload, skipping gesture 0 (no action).
 pub fn parse_buttons(payload: &[u8]) -> Vec<(u8, Gesture)> {
     payload
         .chunks_exact(2)

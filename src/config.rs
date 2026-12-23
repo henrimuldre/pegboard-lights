@@ -1,4 +1,4 @@
-//! Saved settings and scenes (~/.config/pegboard-lights/config.json).
+//! Saved settings and scenes (default path ~/.config/pegboard-lights/config.json).
 
 use crate::color::{ColorOrder, Rgb, parse_hex};
 use crate::effects::Effect;
@@ -26,8 +26,9 @@ pub struct Scene {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Max average R+G+B per LED before frames are dimmed. 0 disables the cap.
-    /// 400 was found safe on the dock (frames brighter than the limit might reset it), though I haven't tested this until failure.
+    /// Maximum average R+G+B per LED. Set to 0 to disable the limit.
+    /// The dock ran without resets at 400 in testing. Brighter frames may reset the dock.
+    /// The reset threshold has not been established.
     pub max_power: u32,
     pub order: ColorOrder,
     pub resume_on_start: bool,
@@ -40,14 +41,14 @@ impl Default for Settings {
     }
 }
 
-/// Who is driving the lights
+/// Lighting control mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
-    /// The app streams an animated scene
+    /// The service streams scene frames to the dock.
     Scene(u32),
-    /// A fixed colour, sent once; the dock holds it on its own
+    /// The dock holds a fixed color without continuous streaming.
     Color(Rgb),
-    /// The dock runs its built-in scenes and its button works as normal
+    /// The dock runs its built-in scenes and handles button presses.
     #[default]
     Dock,
 }
@@ -62,7 +63,8 @@ pub struct Config {
     pub brightness: u8,
     pub basic_color: Rgb,
     pub next_id: u32,
-    /// The last scene or colour the app played: what "on" brings back after the dock ran its own scenes, since the PC cannot restart those.
+    /// Last scene or color played from the app.
+    /// Turning the lights on from the window or tray restores it after the dock ran its built-in scenes, because the host cannot restart those.
     pub resume: Option<Mode>,
 }
 
@@ -127,7 +129,7 @@ pub fn config_path() -> PathBuf {
 }
 
 impl Scene {
-    /// Clamp values from the UI or a hand-edited file into the allowed ranges.
+    /// Validates the scene name and palette, limits the number of colors and normalizes the cycle duration.
     pub fn sanitize(&mut self) -> Result<(), String> {
         self.name = self.name.trim().to_string();
         if self.name.is_empty() {
@@ -151,7 +153,7 @@ impl Config {
         self.scenes.iter().find(|s| s.id == id)
     }
 
-    /// Play a scene or colour from the app and remember it for [`Config::set_power`].
+    /// Activates the mode and remembers the last scene or color for [Config::set_power].
     pub fn play(&mut self, mode: Mode) {
         self.mode = mode;
         self.power = true;
@@ -160,7 +162,9 @@ impl Config {
         }
     }
 
-    /// Lights on/off from the window or tray. Turning on while the dock had its own scenes resumes the app's last scene or colour.
+    /// Sets the power state from the window or tray.
+    /// Switching on in dock mode restores the last scene or color if available.
+    /// Otherwise, the first scene takes precedence over the basic color.
     pub fn set_power(&mut self, on: bool) {
         if on && !self.power && self.mode == Mode::Dock {
             self.mode = match self.resume {
@@ -172,7 +176,8 @@ impl Config {
         self.power = on;
     }
 
-    /// Load the config. A missing file gives defaults and an unreadable one is kept as `config.json.bak` and replaced with defaults.
+    /// Loads the configuration, falling back to defaults on read or parse errors.
+    /// If deserialization fails, attempts to rename the file to "config.json.bak".
     pub fn load(path: &Path) -> Config {
         let text = match fs::read_to_string(path) {
             Ok(t) => t,
@@ -224,7 +229,7 @@ mod tests {
         assert_eq!(c.mode, Mode::Scene(1), "nothing played yet: first scene");
 
         c.play(Mode::Color([1, 2, 3]));
-        c.mode = Mode::Dock; // button handed back to the dock
+        c.mode = Mode::Dock; // Simulate a physical button press.
         c.set_power(false);
         c.set_power(true);
         assert_eq!((c.mode, c.power), (Mode::Color([1, 2, 3]), true));

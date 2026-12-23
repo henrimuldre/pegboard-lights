@@ -1,7 +1,7 @@
-//! The background service: owns the dock, runs effects, serves the window, shows the tray.
+//! Background service for dock access, lighting effects, IPC and the tray icon.
 //!
-//! The engine reconciles: each tick it compares the saved config with what it last sent to the dock and sends only what changed.
-//! Window and tray just edit the config. It holds the dock open only while streaming or applying a change.
+//! The window and tray update a shared configuration. On each tick, the engine compares it with the last settings applied to the dock and sends any changes.
+//! Active scenes also produce a frame on each tick.
 
 use crate::color::{ColorOrder, Rgb, limit_power, pack, scale_brightness};
 use crate::config::{Config, Mode, config_path};
@@ -39,7 +39,7 @@ impl Shared {
     }
 }
 
-/// Apply one request from the window. Every reply carries the new state.
+/// Handles a window request and returns the current state on success.
 pub fn handle(shared: &SharedRef, req: Request) -> Response {
     let mut s = lock(shared);
     if req == Request::Quit {
@@ -128,12 +128,12 @@ struct Link {
     last_used: Instant,
 }
 
-/// What a basic-colour frame was built from; resend when any of it changes.
+/// Inputs that determine when the service must resend a fixed color.
 type ColorKey = (Rgb, ColorOrder, u32, u8);
 
-/// The engine holds the dock open while the app is in charge of it: playing a scene, showing a colour or turned off.
-/// It watches the button and the dock's power there, so a press or long press on the dock is noticed.
-/// When the dock runs its own scenes it is released, so its button goes straight back to them.
+/// Monitors button presses and power changes while the service controls the lights.
+/// The device stays open even for fixed colors and while the lights are off.
+/// Once the dock is running its built-in scenes and no changes are pending, the engine releases the device so the dock can handle button presses.
 struct Engine {
     shared: SharedRef,
     tray: Option<ksni::blocking::Handle<Tray>>,
@@ -194,7 +194,7 @@ impl Engine {
         (rgb, cfg.settings.order, cfg.settings.max_power, cfg.brightness.max(1))
     }
 
-    /// Does the dock need to be open: the app is in charge of it or a change is pending?
+    /// Returns whether the engine needs the device open for control or pending changes.
     fn wants_link(&self, cfg: &Config) -> bool {
         streaming(cfg)
             || !cfg.power
@@ -218,7 +218,7 @@ impl Engine {
                         _ => Err(DevError::Rejected),
                     };
                 }
-                Ok(Event::Reply(..)) => {} // a late reply to an earlier request
+                Ok(Event::Reply(..)) => {} // Ignore late replies to earlier requests.
                 Ok(Event::Button(g)) => self.pressed = Some(g),
                 Ok(Event::Gone) | Err(RecvTimeoutError::Disconnected) => return Err(DevError::Gone),
                 Err(RecvTimeoutError::Timeout) => {
@@ -254,7 +254,7 @@ impl Engine {
         s.dock = if present { self.info.clone() } else { None };
     }
 
-    /// While the dock is released, check every couple of seconds that it is still plugged in.
+    /// Checks sysfs at most once every 2 seconds while the device is closed.
     fn scan(&mut self) {
         if self.last_scan.is_some_and(|t| t.elapsed() < RESCAN_EVERY) {
             return;
@@ -288,11 +288,11 @@ impl Engine {
                 zones: self.zones,
             });
         }
-        // The dock may have been changed with its own button since we last had it open.
+        // Power or brightness may have changed via the button while the device was closed.
         let power = self.request(GET_POWER, &[]).ok().and_then(|p| p.first().map(|&v| v == 1));
         let brightness = self.request(GET_BRIGHTNESS, &[]).ok().and_then(|p| p.first().copied());
         if power.is_none() {
-            self.link = None; // not answering, try again later
+            self.link = None; // Retry later if the power query failed.
             self.last_open_fail = Some(Instant::now());
             return;
         }
@@ -306,7 +306,7 @@ impl Engine {
         if std::mem::take(&mut self.first_open) {
             let mut s = lock(&self.shared);
             if s.config.mode == Mode::Dock {
-                // Starting up on built-in scenes: show what the dock is doing, change nothing.
+                // Initialize dock mode from the current power and brightness readings.
                 if let Some(p) = power {
                     s.config.power = p;
                 }
@@ -328,8 +328,8 @@ impl Engine {
         self.set_present(false);
     }
 
-    /// The dock's button can turn it on or off without telling us (a long press sends no event), so ask it about once a second.
-    /// Returns true if it changed by itself.
+    /// Polls at most once per second because a long press can change power without a button event.
+    /// Returns true if the dock changed state.
     fn poll_power(&mut self, cfg: &Config) -> Result<bool, DevError> {
         if self.applied_power != Some(cfg.power) || self.last_poll.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
             return Ok(false);
@@ -339,7 +339,7 @@ impl Engine {
         if on == cfg.power {
             return Ok(false);
         }
-        // The dock was switched with its own button: it is running its own scenes now (or is off), so follow it rather than fight it.
+        // Synchronize with power changes made using the physical button.
         self.applied_power = Some(on);
         self.applied_brightness = Some(cfg.brightness.max(1));
         self.applied_color = None;
@@ -360,11 +360,12 @@ impl Engine {
         if self.applied_power != Some(cfg.power) {
             if cfg.power {
                 self.request(SET_POWER, &[1])?;
-                // Power-on resets the dock's brightness; send ours again below.
+                // Powering on resets the dock's brightness. Reapply it below.
                 self.applied_brightness = None;
             } else {
                 // The power command alone leaves the LEDs lit.
-                // A long press on the dock blanks them and sets power 0 / brightness 0, so do the same: black frames first (they need power on), then power off.
+                // A long press blanks the LEDs and sets power and brightness to zero.
+                // Send black frames before switching off, while the dock still accepts them.
                 let black = pack(&vec![[0, 0, 0]; self.zones], order);
                 self.request(SET_RGB, &black)?;
                 self.request(SET_RGB, &black)?;
@@ -379,7 +380,7 @@ impl Engine {
         }
         let b = cfg.brightness.max(1);
         if self.applied_brightness != Some(b) {
-            // Only affects the dock's built-in scenes.Frames we send are scaled below.
+            // Hardware brightness affects only built-in scenes. Scale host frames below.
             self.request(SET_BRIGHTNESS, &[b])?;
             self.applied_brightness = Some(b);
         }
@@ -409,7 +410,7 @@ impl Engine {
                     scale_brightness(&mut frame, b);
                     limit_power(&mut frame, cap);
                     let bytes = pack(&frame, order);
-                    // The first frame after idle shows dimmer, so send it twice.
+                    // The first frame after idle appears dimmer, so send it twice.
                     self.request(SET_RGB, &bytes)?;
                     self.request(SET_RGB, &bytes)?;
                     self.applied_color = Some(key);
@@ -423,17 +424,17 @@ impl Engine {
         Ok(())
     }
 
-    /// A button press while we drive the lights hands the dock back to its own scenes.
+    /// Releases control on a button press or schedules a power check if the lights are off.
     fn handle_button(&mut self) {
         let Some(g) = self.pressed.take() else { return };
         let mut s = lock(&self.shared);
         if !s.config.power {
-            // The dock may have turned itself on; check right away.
+            // The button may have switched the dock on. Poll again on the next tick.
             self.last_poll = None;
         } else if s.config.mode != Mode::Dock {
             s.config.mode = Mode::Dock;
             if g == Gesture::Long {
-                s.config.power = false; // what a long press does on the dock itself
+                s.config.power = false; // Match the dock's long-press behavior.
             }
             s.dirty = true;
         }
@@ -517,7 +518,7 @@ pub fn run() -> i32 {
         eprintln!("pegboard-lights: service already running");
         return 0;
     }
-    let _ = fs::remove_file(&path); // stale socket from a crash
+    let _ = fs::remove_file(&path); // A crash can leave a stale socket.
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
         Err(e) => {
@@ -528,6 +529,11 @@ pub fn run() -> i32 {
     let mut config = Config::load(&config_path());
     if !config.settings.resume_on_start {
         config.mode = Mode::Dock;
+    }
+    if config.settings.start_at_login {
+        if let Err(e) = desktop::repair_autostart() {
+            eprintln!("pegboard-lights: cannot update the login entry: {e}");
+        }
     }
     let shared: SharedRef = Arc::new(Mutex::new(Shared { config, connected: false, dock: None, dirty: false, quit: false }));
 

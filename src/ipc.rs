@@ -1,4 +1,4 @@
-//! Window <-> service messages: one JSON object per line over a Unix socket.
+//! The window and service exchange one JSON object per line over a Unix socket.
 
 use crate::color::Rgb;
 use crate::config::{Config, Scene, Settings};
@@ -17,7 +17,7 @@ pub enum Request {
     SetBrightness(u8),
     PlayScene(u32),
     SetColor(Rgb),
-    /// Insert (id 0) or replace a scene.
+    /// Creates a scene if its ID is 0, otherwise replaces the matching scene.
     SaveScene(Scene),
     DeleteScene(u32),
     SetSettings(Settings),

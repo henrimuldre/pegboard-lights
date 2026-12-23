@@ -1,4 +1,4 @@
-//! The dock over /dev/hidrawN. A reader thread turns input reports into events.
+//! Dock access via /dev/hidrawN. A reader thread converts input reports into events.
 
 use crate::protocol::{EVT_BUTTON, Gesture, PRODUCT_ID, VENDOR_ID, decode, encode, parse_buttons};
 use std::fs::{self, File, OpenOptions};
@@ -25,8 +25,8 @@ pub struct Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
-        // Ends the reader thread, which closes its copy of the file.
-        // Once nothing has the hidraw node open, the kernel stops polling the dock and it falls back to its own built-in scenes and button handling.
+        // Signal the reader to close its copy of the file.
+        // Once the last handle closes, the kernel stops polling and the dock resumes its built-in scenes and button handling.
         self.stop.store(true, Ordering::Relaxed);
     }
 }
@@ -60,7 +60,7 @@ impl Device {
             let mut buf = [0u8; 256];
             while !stop_reader.load(Ordering::Relaxed) {
                 let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-                // SAFETY: one valid pollfd for an fd this thread owns.
+                // SAFETY: pfd is a single valid pollfd and reader keeps the descriptor open.
                 let r = unsafe { libc::poll(&mut pfd, 1, 50) };
                 if r == 0 || (r < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted) {
                     continue;
@@ -79,7 +79,7 @@ impl Device {
                         tx.send(Event::Reply(t, p)).is_ok()
                     };
                     if !sent {
-                        return; // nobody is listening any more
+                        return; // The receiver has been dropped.
                     }
                 }
             }
@@ -88,7 +88,8 @@ impl Device {
     }
 
     pub fn send(&mut self, msg_type: u8, payload: &[u8]) -> io::Result<()> {
-        // Unnumbered HID reports: hidraw wants a leading report ID of 0, which the kernel strips before the interrupt transfer.
+        // hidraw requires a leading report ID of 0 for unnumbered reports.
+        // The kernel strips it before the interrupt transfer.
         let mut msg = Vec::with_capacity(4 + payload.len());
         msg.push(0);
         msg.extend(encode(msg_type, payload));
