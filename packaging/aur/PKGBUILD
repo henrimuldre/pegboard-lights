@@ -1,6 +1,6 @@
 # Maintainer: Henri Muldre <contact at henrimuldre dot eu>
 pkgname=pegboard-lights
-pkgver=1.0.1
+pkgver=1.0.2
 pkgrel=1
 pkgdesc="Unofficial Nanoleaf Pegboard Desk Dock controller with custom lighting scenes"
 arch=('x86_64' 'aarch64')
